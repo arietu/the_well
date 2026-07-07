@@ -17,6 +17,9 @@ circular pulse with ~5 MHz central frequency over a 10 cm x 10 cm domain.
    equations are scale-invariant, so the FNO learns the propagation operator), then
    remap to the 5 MHz / 10 cm scenario via non-dimensionalization. No new physics data
    generation.
+1b. **Medium:** immersion / NDT setup — a plastic part in a water bath. Water is the
+   reference/background (`c0 = 1480 m/s`); plastic defaults to acrylic (`c = 2730 m/s`),
+   configurable. Match the water/plastic **speed ratio**, not impedance (see caveat).
 2. **Dataset:** `acoustic_scattering_inclusions` (richest/superset case; 4000
    trajectories, 101 steps of 256x256, ~284 GB).
 3. **Pipeline:** Reuse the repo's existing Hydra-configured benchmark trainer
@@ -56,18 +59,44 @@ initial-value problem.
 
 - **Length:** Well domain width = 2 units. Target width = 0.10 m
   => `L* = 0.10 / 2 = 0.05 m` per non-dimensional unit.
-- **Speed:** choose a reference medium sound speed `c0` (default: water, 1500 m/s)
-  mapped to a chosen non-dimensional reference speed `c_nd_ref` (default `c_nd_ref = 1`,
-  i.e. `rho_ref = K = 4` so `c_nd = 1`).
+- **Speed:** the reference medium is **water** (the transducer radiates into water and
+  the 5 MHz is defined there): `c0 = c_water = 1480 m/s`, mapped to a chosen
+  non-dimensional reference speed `c_nd_ref` (default `c_nd_ref = 1`, i.e.
+  `rho_ref = K = 4` so `c_nd = 1`).
 - **Time:** `T* = L* * c_nd_ref / c0`. A non-dimensional duration `t_nd` corresponds to
   `t_phys = T* * t_nd` seconds.
 - **Frequency:** a non-dimensional feature of spatial wavelength `lambda_nd` has physical
   wavelength `lambda_phys = L* * lambda_nd` and, at speed `c0`, physical frequency
   `f = c0 / lambda_phys`.
 
+### Two media: water + plastic (immersion / NDT scenario)
+
+The target is a plastic part in a water bath. This maps onto the inclusions dataset's
+two-subdomain-plus-inclusions structure: water is the background medium, plastic is the
+second medium / inclusion.
+
+- Reference (background): **water**, `c_water = 1480 m/s`, `rho_water = 1000 kg/m^3`,
+  impedance `Z_water = 1.48 MRayl`.
+- Plastic default: **acrylic (PMMA)**, `c_plastic = 2730 m/s`, `rho_plastic ~ 1180`,
+  `Z_plastic ~ 3.2 MRayl`. Configurable (e.g. PVC/PE ~2300, PTFE ~1350).
+- Speed ratio `c_plastic / c_water ~ 1.85` (acrylic).
+
+**Caveat — The Well cannot match both speed ratio and impedance ratio.** The Well fixes
+`K = 4` and varies only `rho`, with `c = sqrt(K/rho)` and impedance `Z = rho*c =
+sqrt(K*rho)`. So in the data, a *faster* region is necessarily a *lower-density,
+lower-impedance* region. Real water->plastic is the opposite: plastic is both *faster*
+and *higher impedance*. Because `rho` and `c` are coupled in the dataset, we can match
+the **speed ratio** (governs refraction / wavefront geometry) **or** the impedance ratio
+(governs reflection/transmission amplitude at the interface), but not both.
+
+**Decision:** match the **speed ratio** (dominates the wavefront shape the surrogate
+produces) and document that interface reflection/transmission *amplitudes* will not be
+quantitatively faithful to a real water/acrylic boundary. The remap module exposes the
+chosen plastic `c` so this is explicit and adjustable.
+
 ### The resolution caveat (documented, by decision #4)
 
-A faithful 5 MHz pulse in water has wavelength `lambda = c/f = 1500/5e6 = 0.3 mm`.
+A faithful 5 MHz pulse in water has wavelength `lambda = c/f = 1480/5e6 ~ 0.30 mm`.
 Resolving it at >= ~10 points/wavelength over 10 cm needs ~3000+ grid points, but The
 Well data is 256x256 (grid spacing ~0.39 mm). The literal triple
 (5 MHz, 10 cm, 256 grid) is therefore Nyquist-inconsistent.
@@ -112,9 +141,12 @@ Five units with clear boundaries:
 ### 4. Physical remap module (`acoustic_remap.py`)
 Standalone, pure, unit-tested, independent of the training harness. Functions to:
 - build a circular-pulse initial condition (annular ring, cosine profile) on a 256x256
-  non-dim grid, parameterized so the reported central frequency matches a target (Hz);
+  non-dim grid, parameterized so the reported central frequency matches a target (Hz)
+  given the water reference speed;
 - convert SI <-> non-dimensional coordinates, time, speed, and frequency;
-- report the physical time / frequency of a rollout given `L*`, `c0`.
+- report the physical time / frequency of a rollout given `L*`, `c0 = c_water`;
+- expose the two-medium parameters (`c_water`, `c_plastic`) and set the non-dim density
+  contrast to match the chosen **speed ratio** (documenting the impedance caveat).
 
 ### 5. Evaluation / demo
 Script that loads the trained checkpoint, sets a circular-pulse IC, autoregressively
